@@ -101,7 +101,13 @@ import { createGoogleMapsAdapter } from "./adapters/google-maps";
 import { createMaplibreAdapter } from "./adapters/maplibre";
 import { createD3Adapter } from "./adapters/d3";
 import { createTypegpuAdapter } from "./adapters/typegpu";
-import { createFrameSourceAdapter } from "./frameSources";
+import {
+  createFrameSourceAdapter,
+  frameSourceReceived,
+  frameSourceTimeAt,
+  frameSourceWaitsAt,
+  hasFrameSource,
+} from "./frameSources";
 import {
   patchVideoTextureCompat,
   patchWebGLVideoTextureCompat,
@@ -4003,6 +4009,8 @@ export function initSandboxRuntimeModular(): void {
       timelineRegistry: window.__timelines ?? {},
       resolver: timingResolverFor(true),
     });
+  window.__hf.sourceTimeAt = (element, time) =>
+    frameSourceTimeAt(element, time, resolveStartForElement(element, 0));
   window.__hf.audioMeter = {
     start: () => webAudio.startMetering(),
     stop: () => webAudio.stopMetering(),
@@ -6521,7 +6529,7 @@ export function initSandboxRuntimeModular(): void {
   const holdsWithoutData = new WeakMap<HTMLMediaElement, HoldWithoutData>();
   const stoppedReceivingData = (el: HTMLMediaElement): boolean => {
     const now = performance.now();
-    let buffered = 0;
+    let buffered = frameSourceReceived(el) ?? 0;
     for (let i = 0; i < el.buffered.length; i++)
       buffered += el.buffered.end(i) - el.buffered.start(i);
     const hold = holdsWithoutData.get(el);
@@ -6551,9 +6559,9 @@ export function initSandboxRuntimeModular(): void {
           .filter(
             ({ el, start, end }) =>
               isInClipWindow(t, start, end) &&
-              !ready(el) &&
+              (frameSourceWaitsAt(el, t, start) ?? !ready(el)) &&
               !stoppedReceivingData(el) &&
-              isPlayableTrack(el) &&
+              (hasFrameSource(el) || isPlayableTrack(el)) &&
               !stillStandsIn(el) &&
               !(el.defaultMuted && playsItsFileUntilCopy(el)) &&
               !pausedFrames.retained(el) &&
@@ -6794,7 +6802,8 @@ export function initSandboxRuntimeModular(): void {
     // Same clips and source time as the media sync that follows, so it has nothing left to seek.
     const clips = withTimingResolver(() => buildRuntimeMediaCache().mediaClips);
     for (const clip of transportMovableClips(clips) ?? []) {
-      if (!clip.el.isConnected || !isInClipWindow(timeSeconds, clip.start, clip.end)) continue;
+      if (!clip.el.isConnected || hasFrameSource(clip.el)) continue;
+      if (!isInClipWindow(timeSeconds, clip.start, clip.end)) continue;
       const target = mediaSourceTimeAt(clip, timeSeconds);
       // A seek flushes the decoder even when it lands where the video already is.
       if (Math.abs(clip.el.currentTime - target) <= tolerance) continue;
